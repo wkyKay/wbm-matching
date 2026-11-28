@@ -86,6 +86,12 @@ def check_completed(folder, request):
             == marker["evaluation_signature"] or marker.get("smoke") is not False
             or marker.get("test_evaluated") is not True or marker.get("num_queries") != 7199):
         raise ValueError(f"Different or incomplete evaluation in {folder}")
+    required = {"run_identity.json", "evaluation_manifest.json", "test/method.json", "test/rankings.csv",
+                "test/coverage_metrics.json", "test/coverage_per_query.csv", "test/coverage_per_class.csv"}
+    if manifest["exact_reports"]:
+        required.update(("test/metrics.json", "test/per_query.csv", "test/per_class.csv"))
+    if not required.issubset(marker["files"]):
+        raise ValueError(f"Missing required output bindings: {folder}")
     for name, digest in marker["files"].items():
         if hash_file(folder / name) != digest:
             raise ValueError(f"Completed evaluation file changed: {folder / name}")
@@ -190,7 +196,10 @@ def test_selected(args):
             details = {**meta, "evaluation_signature": sig}
             ranking_path = dest / "rankings.csv"
             if not is_cross:
-                exact_metrics.evaluate_rankings(bundle, pool, bounded_rankings(ranking_path), ks, dest, "test", details)
+                result = exact_metrics.evaluate_rankings(
+                    bundle, pool, bounded_rankings(ranking_path), ks, dest, "test", details)
+                if any(result["metric_query_counts"][name] != 7199 for name in ("Precision@10", "mAP@100")):
+                    raise ValueError("Unexpected exact metric query denominators")
             result = coverage_metrics.evaluate_rankings_file(bundle, pool, ranking_path, ks, dest,
                                                              split_name="test", metadata=details)
             counts = result["metric_query_counts"]
