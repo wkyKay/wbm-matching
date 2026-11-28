@@ -140,9 +140,12 @@ def read_query_metric(path, metric):
     with path.open(newline="", encoding="utf-8-sig") as handle:
         for row in csv.DictReader(handle):
             query_id = int(row["query_id"])
+            label_signature = row.get("label_signature", "").strip()
+            if not label_signature:
+                label_signature = row["class_id"]
             raw_value = row.get(metric, "").strip()
             value = float(raw_value) if raw_value else float("nan")
-            result[query_id] = (int(row["class_id"]), value)
+            result[query_id] = (label_signature, value)
     return result
 
 
@@ -206,6 +209,7 @@ def summarize(root, main_exact, main_cross):
         cross_seed_means = [np.mean([cross[seed][query_id][1] for query_id in sorted(cross_queries)])
                             for seed in SEEDS]
         rows.append({"ratio_percent": percent, "train_samples": target,
+                     "cross_metric_query_count": len(cross_queries),
                      "exact_precision10_mean_percent": float(np.mean(exact_values) * 100),
                      "main_exact_precision10_percent": float(np.mean([v for _, v in baseline_exact.values()]) * 100),
                      "exact_delta_pp": exact_delta[0] * 100, "exact_delta_ci95_low_pp": exact_delta[1] * 100,
