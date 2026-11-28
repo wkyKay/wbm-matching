@@ -93,7 +93,8 @@ def iter_ranked_queries(ranker, items, workers=1):
 def _settings(config):
     # Match the existing ensure_run contract; evaluation options never enter it.
     ignored = {"output_dir", "device", "workers", "num_workers", "cpu_threads", "torch_threads",
-               "data_file", "split_file", "retrieval_protocol_dir", "cache_dir", "resume"}
+               "data_file", "split_file", "retrieval_protocol_dir", "training_subset_file",
+               "cache_dir", "resume"}
     return {k: v for k, v in config.items() if k not in ignored}
 
 
@@ -102,9 +103,12 @@ def _method_path(method):
 
 
 def _source_hashes(config):
-    return {"data_file": hash_file(config["data_file"]),
-            "split_file": hash_file(config["split_file"]),
-            "retrieval_protocol": protocol_file_hashes(config["retrieval_protocol_dir"])}
+    sources = {"data_file": hash_file(config["data_file"]),
+               "split_file": hash_file(config["split_file"]),
+               "retrieval_protocol": protocol_file_hashes(config["retrieval_protocol_dir"])}
+    if config.get("training_subset_file"):
+        sources["training_subset_file"] = hash_file(config["training_subset_file"])
+    return sources
 
 
 def verify_source_run(config):
@@ -223,7 +227,9 @@ def _fresh_output(path, config, source_run=None):
     # Protect both repository inputs and any existing method run.
     protected = [common.ROOT / name for name in
                  ("methods", "shared", "scripts", "tests", "protocol", "docs", ".git", ".venv")]
-    protected.extend(Path(config[key]).resolve() for key in ("data_file", "split_file", "retrieval_protocol_dir"))
+    protected.extend(Path(config[key]).resolve() for key in
+                     ("data_file", "split_file", "retrieval_protocol_dir", "training_subset_file")
+                     if config.get(key))
     protected.append(Path(config["output_dir"]).resolve())
     if source_run is not None:
         protected.append(Path(source_run).resolve())

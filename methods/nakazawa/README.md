@@ -27,6 +27,8 @@
 
 训练只使用已有去重划分中的 25,193 个缺陷 train；完整 valid 3,599 个用于分类监测；输出类别为 train 决定的 37 种完整组合。Normal 不加入分类或检索。共享数据审计会写 Normal 清单，但该方法不读取它训练。
 
+数据比例实验可在配置中指定 `training_subset_file`（含 `sample_id` 列的 CSV）。其 ID 必须是冻结 train 的唯一子集且覆盖全部 37 种组合；子集文件哈希和 ID 列表会绑定到运行签名。此设置只缩小监督训练样本，完整 valid/test 与检索清单保持不变，也不使用仅供 smoke 的 `subset` 配置。
+
 原方法编码阶段读取 `protocol/retrieval_v1` 的固定 valid gallery 和 query：3,599 个 gallery、500 个 query；代码不重新抽 query。原始 NPZ、去重清单和旧运行均不覆盖。test 不进入训练或选模；仅统一入口显式 `--split test` 才进行 test 编码和评价，共享原始身份去重核查不属于性能评价。
 
 ## 运行

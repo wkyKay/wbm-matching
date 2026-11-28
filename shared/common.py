@@ -95,8 +95,9 @@ def load_config(path, overrides=None, *, require_ks=True):
     config.setdefault("expected_classes", 37)
     config.setdefault("normal_split", {"train": 700, "valid": 100, "holdout": 200})
     config.setdefault("subset", {})
-    for key in ("data_file", "split_file", "retrieval_protocol_dir", "output_dir", "cache_dir"):
-        if key not in config:
+    for key in ("data_file", "split_file", "retrieval_protocol_dir", "output_dir", "cache_dir",
+                "training_subset_file"):
+        if key not in config or config[key] is None:
             continue
         value = Path(config[key]).expanduser()
         config[key] = str(value.resolve() if value.is_absolute() else (ROOT / value).resolve())
@@ -145,14 +146,19 @@ def ensure_run(config, method_files):
     files = [Path(__file__).resolve(), PROTOCOL_SOURCE, RETRIEVAL_SOURCE] + [Path(p).resolve() for p in method_files]
     protocol_dir = Path(config["retrieval_protocol_dir"]).resolve()
     protected = [ROOT, Path(config["data_file"]), Path(config["split_file"]), protocol_dir] + files
+    if config.get("training_subset_file"):
+        protected.append(Path(config["training_subset_file"]))
     if any(output == p or output in p.parents for p in protected):
         raise ValueError("Output directory would contain code or source inputs")
     if protocol_dir in output.parents:
         raise ValueError("Output directory must not be inside the frozen retrieval protocol")
     ignored = {"output_dir", "device", "workers", "num_workers", "cpu_threads", "torch_threads",
-               "data_file", "split_file", "retrieval_protocol_dir", "cache_dir", "resume"}
+               "data_file", "split_file", "retrieval_protocol_dir", "training_subset_file",
+               "cache_dir", "resume"}
     settings = {k: v for k, v in config.items() if k not in ignored}
     sources = {key: hash_file(config[key]) for key in ("data_file", "split_file")}
+    if config.get("training_subset_file"):
+        sources["training_subset_file"] = hash_file(config["training_subset_file"])
     sources["retrieval_protocol"] = protocol_file_hashes(protocol_dir)
     frozen_metadata = read_json(protocol_dir / "metadata.json")
     if (frozen_metadata.get("source_sha256") != sources["data_file"] or
@@ -322,6 +328,22 @@ def prepare_data(config):
     chosen = {split: _subset(ids[split], subset.get(f"{split}_per_class"),
                             config["seed"] + offset, class_ids)
               for offset, split in enumerate(("train", "valid"))}
+    training_subset_path = config.get("training_subset_file")
+    training_subset_sha256 = None
+    if training_subset_path:
+        with Path(training_subset_path).open(newline="", encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        if not rows or "sample_id" not in rows[0]:
+            raise ValueError("training_subset_file must be a nonempty CSV with sample_id column")
+        subset_ids = np.asarray([int(row["sample_id"]) for row in rows], dtype=np.int64)
+        full_train = set(ids["train"])
+        if (len(np.unique(subset_ids)) != len(subset_ids) or
+                not set(subset_ids.tolist()).issubset(full_train)):
+            raise ValueError("Training subset IDs must be unique members of the frozen train split")
+        if set(class_ids[subset_ids].tolist()) != set(class_ids[np.asarray(ids["train"])].tolist()):
+            raise ValueError("Formal training subsets must include all frozen train label combinations")
+        chosen["train"] = np.sort(subset_ids)
+        training_subset_sha256 = hash_file(training_subset_path)
     chosen_normal = {split: _subset(normal[split], subset.get(f"normal_{split}"), config["seed"] + 2 + offset)
                      for offset, split in enumerate(("train", "valid"))}
     full_valid = np.asarray(sorted(ids["valid"]), dtype=np.int64)
@@ -332,6 +354,7 @@ def prepare_data(config):
             config["retrieval_protocol_dir"], data_file=config["data_file"], split_file=config["split_file"],
             valid_ids=full_valid, test_ids=full_test, labels=labels)
     specification = {"source": hash_file(config["data_file"]), "split": hash_file(config["split_file"]),
+                     "training_subset_file": training_subset_sha256,
                      "protocol_code": hash_file(PROTOCOL_SOURCE),
                      "retrieval_protocol": frozen.signature if frozen else None,
                      "deduplication": deduplication.summary(),
