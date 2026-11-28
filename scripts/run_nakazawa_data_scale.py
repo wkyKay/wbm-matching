@@ -140,7 +140,9 @@ def read_query_metric(path, metric):
     with path.open(newline="", encoding="utf-8-sig") as handle:
         for row in csv.DictReader(handle):
             query_id = int(row["query_id"])
-            result[query_id] = (int(row["class_id"]), float(row[metric]))
+            raw_value = row.get(metric, "").strip()
+            value = float(raw_value) if raw_value else float("nan")
+            result[query_id] = (int(row["class_id"]), value)
     return result
 
 
@@ -149,12 +151,18 @@ def paired_bootstrap(rows_by_seed, baseline, repetitions=2000, seed=20261128):
     queries = set(baseline)
     if any(set(rows_by_seed[s]) != queries for s in seeds):
         raise ValueError("Evaluation query identities differ across seeds or from baseline")
+    for query_id in sorted(queries):
+        signature = baseline[query_id][0]
+        if any(rows_by_seed[s][query_id][0] != signature for s in seeds):
+            raise ValueError("Query label signatures differ between paired rankings")
+    queries = {query_id for query_id in queries
+                if np.isfinite(baseline[query_id][1]) and
+                all(np.isfinite(rows_by_seed[s][query_id][1]) for s in seeds)}
+    if not queries:
+        raise ValueError("No queries have defined metrics across all paired rankings")
     classes = {}
     for query_id in sorted(queries):
         signature, _ = baseline[query_id]
-        for values in rows_by_seed.values():
-            if values[query_id][0] != signature:
-                raise ValueError("Query label signatures differ between paired rankings")
         classes.setdefault(signature, []).append(query_id)
     differences = [rows_by_seed[s][q][1] - baseline[q][1] for s in seeds for q in sorted(queries)]
     mean = float(np.mean(differences))
@@ -183,14 +191,20 @@ def summarize(root, main_exact, main_cross):
         for seed in SEEDS:
             ratio_name = f"ratio_{percent:03d}pct"
             base = root / "evaluation" / f"seed_{seed}" / ratio_name
-            exact[seed] = read_query_metric(base / "test" / "per_query.csv", "Precision@10")
-            cross[seed] = read_query_metric(base / "cross_test" / "coverage_per_query.csv", "Coverage-nDCG@10")
+            exact[seed] = read_query_metric(base / "test" / "test" / "per_query.csv", "Precision@10")
+            cross[seed] = read_query_metric(
+                base / "cross_test" / "test" / "coverage_per_query.csv", "Coverage-nDCG@10")
         exact_delta = paired_bootstrap(exact, baseline_exact, seed=20261128 + percent)
         cross_delta = paired_bootstrap(cross, baseline_cross, seed=20262128 + percent)
         exact_values = [value for run in exact.values() for _, value in run.values()]
         exact_seed_means = [np.mean([value for _, value in run.values()]) for run in exact.values()]
-        cross_values = [value for run in cross.values() for _, value in run.values()]
-        cross_seed_means = [np.mean([value for _, value in run.values()]) for run in cross.values()]
+        cross_queries = set(baseline_cross)
+        cross_queries = {query_id for query_id in cross_queries
+                         if np.isfinite(baseline_cross[query_id][1]) and
+                         all(query_id in run and np.isfinite(run[query_id][1]) for run in cross.values())}
+        cross_values = [cross[seed][query_id][1] for seed in SEEDS for query_id in sorted(cross_queries)]
+        cross_seed_means = [np.mean([cross[seed][query_id][1] for query_id in sorted(cross_queries)])
+                            for seed in SEEDS]
         rows.append({"ratio_percent": percent, "train_samples": target,
                      "exact_precision10_mean_percent": float(np.mean(exact_values) * 100),
                      "main_exact_precision10_percent": float(np.mean([v for _, v in baseline_exact.values()]) * 100),
@@ -198,7 +212,8 @@ def summarize(root, main_exact, main_cross):
                      "exact_delta_ci95_high_pp": exact_delta[2] * 100,
                      "exact_between_seed_sd_pp": float(np.std(exact_seed_means, ddof=1) * 100),
                      "cross_ndcg10_mean_percent": float(np.mean(cross_values) * 100),
-                     "main_cross_ndcg10_percent": float(np.mean([v for _, v in baseline_cross.values()]) * 100),
+                     "main_cross_ndcg10_percent": float(np.mean(
+                         [baseline_cross[q][1] for q in sorted(cross_queries)]) * 100),
                      "cross_ndcg10_delta_pp": cross_delta[0] * 100,
                      "cross_ndcg10_delta_ci95_low_pp": cross_delta[1] * 100,
                      "cross_ndcg10_delta_ci95_high_pp": cross_delta[2] * 100,
