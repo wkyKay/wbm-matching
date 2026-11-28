@@ -52,6 +52,7 @@ def schedule(root, free_mib):
             print(json.dumps({"time": now().isoformat(), **fields}), file=stream)
         print(fields, flush=True)
     retry_after = {}
+    free_since = {}
     active = {}
     failures = []
     while True:
@@ -89,7 +90,11 @@ def schedule(root, free_mib):
             break
         for gpu, mib in available_gpus() if pending else []:
             if gpu in active or mib < free_mib or retry_after.get(gpu,0) > time.time():
+                free_since.pop(gpu, None)
                 continue
+            if time.monotonic() - free_since.setdefault(gpu, time.monotonic()) < 60:
+                continue
+            free_since.pop(gpu)
             label, cmd, markers=pending.pop(0)
             log=root/"logs"/(label.replace("/","_")+".log")
             env={**os.environ,"CUDA_VISIBLE_DEVICES":str(gpu),"PYTHONUNBUFFERED":"1","OPENBLAS_NUM_THREADS":"1","OMP_NUM_THREADS":"4"}
@@ -112,7 +117,7 @@ def schedule(root, free_mib):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--resume-root",type=Path)
-    parser.add_argument("--minimum-free-mib",type=int,default=2600)
+    parser.add_argument("--minimum-free-mib",type=int,default=4096)
     args=parser.parse_args()
     os.chdir(ROOT)
     stamp=now()
